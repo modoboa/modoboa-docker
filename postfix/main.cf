@@ -1,0 +1,96 @@
+# Based on the Postfix template of modoboa-installer.
+# myhostname is set by entrypoint.sh.
+
+compatibility_level = 3.10
+maillog_file = /dev/stdout
+
+inet_interfaces = all
+inet_protocols = all
+myorigin = $myhostname
+# No local accounts
+mydestination =
+local_recipient_maps =
+local_transport = error:5.1.1 local delivery is disabled
+alias_maps =
+alias_database =
+# Never add the Docker network: a client whose address is lost behind the
+# Docker gateway would be trusted, making this server an open relay
+mynetworks = 127.0.0.0/8 [::1]/128
+
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+mailbox_size_limit = 0
+message_size_limit = 11534336
+recipient_delimiter = +
+unverified_recipient_reject_code = 550
+
+## TLS
+
+smtpd_tls_cert_file = /certs/tls.crt
+smtpd_tls_key_file = /certs/tls.key
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_mandatory_ciphers = high
+smtpd_tls_received_header = yes
+smtpd_tls_loglevel = 1
+smtp_tls_CApath = /etc/ssl/certs
+smtp_tls_security_level = may
+smtp_tls_loglevel = 1
+
+## Domains and mailboxes managed by Modoboa
+
+proxy_read_maps =
+    proxy:pgsql:/etc/postfix/sql-domains.cf
+    proxy:pgsql:/etc/postfix/sql-domain-aliases.cf
+    proxy:pgsql:/etc/postfix/sql-aliases.cf
+    proxy:pgsql:/etc/postfix/sql-relaydomains.cf
+    proxy:pgsql:/etc/postfix/sql-maintain.cf
+    proxy:pgsql:/etc/postfix/sql-relay-recipient-verification.cf
+    proxy:pgsql:/etc/postfix/sql-sender-login-map.cf
+    proxy:pgsql:/etc/postfix/sql-spliteddomains-transport.cf
+    proxy:pgsql:/etc/postfix/sql-transport.cf
+
+virtual_transport = lmtp:inet:dovecot:24
+virtual_mailbox_domains = proxy:pgsql:/etc/postfix/sql-domains.cf
+virtual_alias_domains = proxy:pgsql:/etc/postfix/sql-domain-aliases.cf
+virtual_alias_maps = proxy:pgsql:/etc/postfix/sql-aliases.cf
+relay_domains = proxy:pgsql:/etc/postfix/sql-relaydomains.cf
+transport_maps =
+    proxy:pgsql:/etc/postfix/sql-transport.cf
+    proxy:pgsql:/etc/postfix/sql-spliteddomains-transport.cf
+
+## Authentication, done by Dovecot. Only enabled on the submission ports.
+
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = inet:dovecot:12345
+smtpd_sasl_security_options = noanonymous
+smtpd_sasl_authenticated_header = yes
+smtpd_sender_login_maps = proxy:pgsql:/etc/postfix/sql-sender-login-map.cf
+
+## Restrictions
+
+smtpd_helo_required = yes
+disable_vrfy_command = yes
+strict_rfc821_envelopes = yes
+smtpd_forbid_unauth_pipelining = yes
+
+# Checked before the recipient restrictions, whose recipient verification would
+# otherwise let anyone trigger connections to other servers
+smtpd_relay_restrictions =
+    permit_mynetworks
+    permit_sasl_authenticated
+    reject_unauth_destination
+smtpd_recipient_restrictions =
+    check_policy_service inet:policyd:9999
+    permit_mynetworks
+    permit_sasl_authenticated
+    reject_non_fqdn_sender
+    reject_non_fqdn_recipient
+    reject_non_fqdn_helo_hostname
+    check_recipient_access
+        proxy:pgsql:/etc/postfix/sql-maintain.cf
+        proxy:pgsql:/etc/postfix/sql-relay-recipient-verification.cf
+    reject_unverified_recipient

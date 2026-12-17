@@ -1,0 +1,30 @@
+# Overrides for tests/e2e.sh. Paths are relative to the main compose file.
+
+services:
+  dovecot:
+    ports: !reset []
+
+  postfix:
+    ports: !reset []
+
+  tester:
+    extends:
+      file: compose.yaml
+      service: worker-dovecot
+    profiles: [test]
+    restart: "no"
+    command: python /tests/e2e.py
+    volumes:
+      - ./tests:/tests:ro
+      - certs:/certs:ro
+    depends_on:
+      api-introspect:
+        condition: service_healthy
+      dovecot:
+        condition: service_healthy
+      policyd:
+        condition: service_healthy
+      postfix:
+        condition: service_healthy
+      worker-dovecot:
+        condition: service_started

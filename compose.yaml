@@ -1,0 +1,222 @@
+# Modoboa mail server. Run ./setup.sh first: it creates the .env file.
+
+name: modoboa
+
+x-modoboa: &modoboa
+  image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:?run ./setup.sh first}
+  restart: unless-stopped
+  environment: &modoboa-env
+    MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
+    TZ: ${TZ:-UTC}
+    SECRET_KEY: ${SECRET_KEY}
+    OIDC_RSA_PRIVATE_KEY: ${OIDC_RSA_PRIVATE_KEY}
+    DATABASE_URL: postgres://modoboa:${POSTGRES_PASSWORD}@postgres:5432/modoboa
+    DOVEADM_API_KEY: ${DOVEADM_API_KEY}
+  volumes: &modoboa-volumes
+    - media:/srv/modoboa/media
+    - webmail_attachments:/srv/modoboa/webmail_attachments
+    - pdf_credentials:/var/lib/modoboa/pdf_credentials
+    - dkim:/var/lib/dkim
+  depends_on: &modoboa-depends
+    init:
+      condition: service_completed_successfully
+
+x-api: &api
+  <<: *modoboa
+  command: api
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - |
+        import os, urllib.request as r
+        r.urlopen(r.Request(
+            "http://127.0.0.1:8000/api/o/.well-known/openid-configuration",
+            headers={"Host": os.environ["MODOBOA_HOSTNAME"]},
+        ), timeout=5)
+    interval: 30s
+    timeout: 10s
+    start_period: 60s
+    start_interval: 1s
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: modoboa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: modoboa
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the first start uses a temporary server without it
+      test: pg_isready -h 127.0.0.1 -U modoboa
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: redis-cli ping
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+
+  # One-shot: volumes ownership and certificate
+  prepare:
+    image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION}
+    user: root
+    network_mode: none
+    entrypoint: ["sh", "/prepare.sh"]
+    environment:
+      MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
+    volumes:
+      - ./prepare.sh:/prepare.sh:ro
+      - certs:/volumes/certs
+      - postfix_maps:/volumes/postfix_maps
+      - vmail:/volumes/vmail
+
+  # One-shot: database migrations and files used by other services
+  init:
+    <<: *modoboa
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        python init.py
+        exec python manage.py generate_postfix_maps --destdir /maps --force-overwrite
+    environment:
+      <<: *modoboa-env
+      DOVECOT_OAUTH2_SECRET: ${DOVECOT_OAUTH2_SECRET}
+      RADICALE_OAUTH2_SECRET: ${RADICALE_OAUTH2_SECRET}
+    volumes:
+      - public:/srv/modoboa/public
+      - postfix_maps:/maps
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  api:
+    <<: *api
+
+  # Dovecot validates OAuth2 tokens while an API request may be waiting for it:
+  # dedicated processes avoid a deadlock when all the others are busy
+  api-introspect:
+    <<: *api
+    environment:
+      <<: *modoboa-env
+      WEB_CONCURRENCY: 2
+    networks:
+      default:
+        # The only host name the API accepts
+        aliases:
+          - ${MODOBOA_HOSTNAME}
+
+  worker:
+    <<: *modoboa
+    command: worker modoboa privileged dkim
+
+  # The only Modoboa service with access to the mailboxes
+  worker-dovecot:
+    <<: *modoboa
+    command: worker dovecot
+    volumes:
+      - vmail:/srv/vmail
+
+  scheduler:
+    <<: *modoboa
+    command: scheduler
+
+  policyd:
+    <<: *modoboa
+    command: policyd
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9999), 5)"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  dovecot:
+    image: dovecot/dovecot:2.4.5
+    restart: unless-stopped
+    ulimits:
+      nofile: 4096
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DOVEADM_API_KEY: ${DOVEADM_API_KEY}
+      INTROSPECTION_URL: http://dovecot:${DOVECOT_OAUTH2_SECRET}@${MODOBOA_HOSTNAME}:8000/api/o/introspect/
+      POSTMASTER_ADDRESS: postmaster@${MODOBOA_HOSTNAME}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "143:143"
+      - "993:993"
+      - "4190:4190"
+    volumes:
+      - ./dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+      - certs:/certs:ro
+      - vmail:/srv/vmail
+    depends_on: *modoboa-depends
+    healthcheck:
+      # Any HTTP answer from the doveadm API will do
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  postfix:
+    build: postfix
+    restart: unless-stopped
+    environment:
+      MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+    volumes:
+      - certs:/certs:ro
+      - postfix_maps:/maps:ro
+      - postfix_spool:/var/spool/postfix
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      dovecot:
+        condition: service_started
+      policyd:
+        condition: service_started
+    healthcheck:
+      # "postfix status" succeeds even when smtpd can't start
+      test: ["CMD", "bash", "-c", "read -t 5 l </dev/tcp/127.0.0.1/25 && [[ $$l == 220* ]]"]
+      timeout: 10s
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  default:
+    # Without it, IPv6 clients are seen with the address of the Docker gateway
+    enable_ipv6: true
+
+volumes:
+  certs:
+  dkim:
+  media:
+  pdf_credentials:
+  postfix_maps:
+  postfix_spool:
+  postgres:
+  public:
+  redis:
+  vmail:
+  webmail_attachments:
