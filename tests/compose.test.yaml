@@ -6,6 +6,29 @@ services:
 
   nginx:
     ports: !reset []
+    networks:
+      default:
+        aliases:
+          - autoconfig.example.test
+
+  certbot:
+    environment:
+      ACME_SERVER: https://pebble:14000/dir
+      TLS_EXTRA_NAMES: autoconfig.example.test
+    volumes:
+      - ./tests/certbot.ini:/etc/letsencrypt/cli.ini:ro
+    depends_on:
+      pebble:
+        condition: service_started
+
+  # Test certificate authority
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:2.9.0
+    command: -config /pebble.json
+    environment:
+      PEBBLE_VA_NOSLEEP: 1
+    volumes:
+      - ./tests/pebble.json:/pebble.json:ro
 
   postfix:
     ports: !reset []
@@ -30,13 +53,14 @@ services:
         exec python /tests/e2e.py
     volumes:
       - ./tests:/tests:ro
-      - ca:/ca:ro
-      - certs:/certs:ro
+      - ca:/ca
     depends_on:
       api:
         condition: service_healthy
       api-introspect:
         condition: service_healthy
+      certbot:
+        condition: service_started
       dovecot:
         condition: service_healthy
       nginx:

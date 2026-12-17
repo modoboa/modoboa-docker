@@ -76,7 +76,7 @@ services:
       start_period: 30s
       start_interval: 1s
 
-  # One-shot: volumes ownership and certificate
+  # One-shot: volumes ownership and self-signed certificates
   prepare:
     image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION}
     user: root
@@ -86,6 +86,8 @@ services:
       MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
     volumes:
       - ./prepare.sh:/prepare.sh:ro
+      - acme:/volumes/acme
+      - acme_webroot:/volumes/acme_webroot
       - ca:/volumes/ca
       - certs:/volumes/certs
       - dkim:/volumes/dkim
@@ -226,6 +228,8 @@ services:
       - "443:443"
     volumes:
       - ./nginx:/etc/nginx/templates:ro
+      - ./nginx/reload.sh:/docker-entrypoint.d/90-reload.sh:ro
+      - acme_webroot:/srv/acme:ro
       - certs:/certs:ro
       - media:/srv/media:ro
       - public:/srv/public:ro
@@ -240,6 +244,30 @@ services:
       interval: 30s
       start_period: 60s
       start_interval: 1s
+
+  certbot:
+    image: certbot/certbot:v5.12.0
+    restart: unless-stopped
+    init: true
+    # Owner of the certificates
+    user: "1000:1000"
+    entrypoint: ["python", "/run.py"]
+    environment:
+      ACME_SERVER: ${ACME_SERVER-https://acme-v02.api.letsencrypt.org/directory}
+      DOVEADM_API_KEY: ${DOVEADM_API_KEY}
+      MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
+      TLS_EXTRA_NAMES: ${TLS_EXTRA_NAMES-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./certbot/run.py:/run.py:ro
+      - acme:/etc/letsencrypt
+      - acme_webroot:/webroot
+      - certs:/certs
+    depends_on:
+      dovecot:
+        condition: service_healthy
+      nginx:
+        condition: service_healthy
 
   radicale:
     build: radicale
@@ -305,6 +333,8 @@ networks:
         - subnet: ${IPV6_PREFIX}::/64
 
 volumes:
+  acme:
+  acme_webroot:
   ca:
   certs:
   dkim:

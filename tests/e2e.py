@@ -58,7 +58,12 @@ PASSWORD = "Passw0rd-e2e"
 
 socket.setdefaulttimeout(60)
 
-# The certificates of Dovecot for the other containers, and of the server
+# What Modoboa trusts, with the test certificate authority
+acme_root = requests.get("https://pebble:15000/roots/0", verify=False).text
+bundle = Path(os.environ["SSL_CERT_FILE"])
+new_bundle = bundle.with_suffix(".new")
+new_bundle.write_text(bundle.read_text() + acme_root)
+new_bundle.replace(bundle)  # it belongs to root
 tls = ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])
 tls.check_hostname = False  # "postfix" is not the public name
 
@@ -386,11 +391,20 @@ def test_web_server():
 
 
 def test_certificates():
-    """Clients get the certificate of the public name."""
-    context = ssl.create_default_context(cafile="/certs/tls.crt")
-    for address in (("nginx", 443), ("dovecot", 993), ("postfix", 465)):
+    """The self-signed certificate is replaced without restarting any service."""
+    context = ssl.create_default_context(cadata=acme_root)
+
+    def is_valid(address, name):
         with socket.create_connection(address) as sock:
-            context.wrap_socket(sock, server_hostname=settings.MODOBOA_HOSTNAME).close()
+            try:
+                context.wrap_socket(sock, server_hostname=name).close()
+            except ssl.SSLCertVerificationError:
+                return False
+        return True
+
+    for address in (("nginx", 443), ("dovecot", 993), ("postfix", 465)):
+        for name in (settings.MODOBOA_HOSTNAME, "autoconfig.example.test"):
+            wait_for(f"{name} on {address}", lambda: is_valid(address, name), 120)
 
 
 def test_private_services():

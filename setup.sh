@@ -26,6 +26,12 @@ MODOBOA_VERSION=edge
 MODOBOA_HOSTNAME=$1
 TZ=UTC
 
+# Other names of the certificate, separated by spaces. They must lead to this
+# server. Example: autoconfig.example.com autodiscover.example.com
+TLS_EXTRA_NAMES=
+# Leave empty to provide your own certificate
+ACME_SERVER=https://acme-v02.api.letsencrypt.org/directory
+
 # First 48 bits of the private IPv6 addresses of the containers
 IPV6_PREFIX=$ipv6_prefix
 

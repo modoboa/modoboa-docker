@@ -27,8 +27,7 @@ unverified_recipient_reject_code = 550
 
 ## TLS
 
-smtpd_tls_cert_file = /certs/tls.crt
-smtpd_tls_key_file = /certs/tls.key
+smtpd_tls_chain_files = /certs/tls.pem
 smtpd_tls_security_level = may
 smtpd_tls_auth_only = yes
 smtpd_tls_protocols = >=TLSv1.2

@@ -29,6 +29,10 @@ server {
     listen 80 default_server;
     listen [::]:80 default_server;
 
+    location /.well-known/acme-challenge/ {
+        root /srv/acme;
+    }
+
     # Mail clients query autoconfig.<domain>, without TLS
     location = /mail/config-v1.1.xml {
         set $api_host ${MODOBOA_HOSTNAME};
@@ -45,8 +49,8 @@ server {
     listen [::]:443 ssl default_server;
     http2 on;
 
-    ssl_certificate /certs/tls.crt;
-    ssl_certificate_key /certs/tls.key;
+    ssl_certificate /certs/tls.pem;
+    ssl_certificate_key /certs/tls.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:SSL:10m;
 

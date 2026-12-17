@@ -6,11 +6,13 @@ set -e
 chown 1000:1000 /volumes/*
 
 cd /volumes/certs
-if [ ! -e tls.crt ]; then
+# Until certbot gets a valid one
+if [ ! -e tls.pem ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
         -subj "/CN=$MODOBOA_HOSTNAME" -addext "subjectAltName=DNS:$MODOBOA_HOSTNAME" \
-        -keyout tls.key -out tls.crt
-    chown 1000:1000 tls.key tls.crt
+        -keyout /tmp/tls.key -out /tmp/tls.crt
+    cat /tmp/tls.key /tmp/tls.crt | install -o 1000 -g 1000 -m 600 /dev/stdin tls.pem
+    rm /tmp/tls.key
 fi
 
 # Between Modoboa and Dovecot
@@ -22,4 +24,6 @@ if [ ! -e dovecot.crt ]; then
 fi
 
 # What Modoboa trusts. It uses the public name of the server for Radicale.
-cat /etc/ssl/certs/ca-certificates.crt tls.crt dovecot.crt >/volumes/ca/ca-bundle.crt
+# The private key is in the same file: keep only the certificates.
+sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' \
+    /etc/ssl/certs/ca-certificates.crt tls.pem dovecot.crt >/volumes/ca/ca-bundle.crt
