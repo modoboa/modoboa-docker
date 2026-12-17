@@ -1,14 +1,21 @@
 """End to end tests. Run by e2e.sh inside the network of the stack.
 
+Usage: e2e.py [TEST...]
+
 This script plays the part of the mail clients and of another mail server.
 """
 
+import base64
 from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+import hashlib
 import imaplib
 import os
 from pathlib import Path
 import queue
+import re
+import secrets
 import smtplib
 import socket
 import socketserver
@@ -18,6 +25,10 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
+
+import dkim
+import requests
 
 sys.path.insert(0, "/srv/modoboa")
 os.environ["DJANGO_SETTINGS_MODULE"] = "instance.settings"
@@ -26,26 +37,30 @@ import django  # noqa: E402
 
 django.setup()
 
+from django.conf import settings  # noqa: E402
+from django.core.mail import send_mail  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 import django_rq  # noqa: E402
 from oauth2_provider.models import get_access_token_model  # noqa: E402
 
 from modoboa.admin.jobs import handle_mailbox_operations  # noqa: E402
-from modoboa.admin.models import Mailbox, MailboxOperation, Quota  # noqa: E402
-from modoboa.core.models import LocalConfig, User  # noqa: E402
+from modoboa.admin.models import Domain, Mailbox, MailboxOperation, Quota  # noqa: E402
+from modoboa.core.models import User  # noqa: E402
 from modoboa.lib import dovecot  # noqa: E402
 from modoboa.transport.models import Transport  # noqa: E402
 
 ALICE = "alice@example.test"
 BOB = "bob@example.test"
 EXTERNAL = "someone@external.test"
+SITE = f"https://{settings.MODOBOA_HOSTNAME}"
 PASSWORD = "Passw0rd-e2e"
 
 socket.setdefaulttimeout(60)
 
-tls = ssl.create_default_context(cafile="/certs/tls.crt")
-tls.check_hostname = False  # the certificate is for the public name
+# The certificates of Dovecot for the other containers, and of the server
+tls = ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])
+tls.check_hostname = False  # "postfix" is not the public name
 
 outgoing = queue.Queue()
 
@@ -79,10 +94,11 @@ def wait_for(description, function, timeout=60):
     raise AssertionError(f"Timeout: {description}")
 
 
-def message(sender, recipient, subject):
+def message(sender, recipient, subject, body="Hello"):
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = sender, recipient, subject
-    msg.set_content("Hello")
+    msg["Date"], msg["Message-ID"] = formatdate(), make_msgid(domain="client.test")
+    msg.set_content(body)
     return msg
 
 
@@ -98,10 +114,10 @@ def expect_refused(function, *codes):
     assert code in codes, f"{code} not in {codes}"
 
 
-def send_from_outside(recipient, subject, sender=EXTERNAL):
+def send_from_outside(recipient, subject, sender=EXTERNAL, body="Hello"):
     with smtplib.SMTP("postfix", 25, local_hostname="mx.external.test") as smtp:
         assert not smtp.has_extn("auth"), "AUTH offered on port 25"
-        smtp.send_message(message(sender, recipient, subject))
+        smtp.send_message(message(sender, recipient, subject, body))
 
 
 def submit(port, sender, recipient, subject, login=ALICE, password=PASSWORD):
@@ -117,11 +133,87 @@ def submit(port, sender, recipient, subject, login=ALICE, password=PASSWORD):
         smtp.send_message(message(sender, recipient, subject))
 
 
-def received(login, subject):
+def received(login, subject, folder="INBOX"):
     with imaplib.IMAP4_SSL("dovecot", 993, ssl_context=tls) as imap:
         imap.login(login, PASSWORD)
-        imap.select("INBOX", readonly=True)
-        return imap.search(None, "SUBJECT", f'"{subject}"')[1][0].split()
+        imap.select(folder, readonly=True)
+        found = imap.search(None, "SUBJECT", f'"{subject}"')[1][0].split()
+        return imap.fetch(found[0], "(RFC822)")[1][0][1] if found else None
+
+
+def sent_outside(subject, timeout=60):
+    """Return the message with this subject received by the other server."""
+    deadline = time.monotonic() + timeout
+    while True:
+        content = outgoing.get(timeout=max(deadline - time.monotonic(), 0.01))
+        if f"Subject: {subject}\r\n".encode() in content:
+            return content
+
+
+def is_signed(content):
+    """Check the DKIM signature with the public key displayed by Modoboa."""
+    domain = Domain.objects.get(name="example.test")
+    names = []
+
+    def get_record(name, timeout=5):
+        names.append(name)
+        return f"v=DKIM1;k=rsa;p={domain.dkim_public_key}".encode()
+
+    expected = f"{domain.dkim_key_selector}._domainkey.example.test.".encode()
+    return dkim.verify(content, dnsfunc=get_record) and names == [expected]
+
+
+def web_login(login):
+    """Log in like the web interface does. Return its configuration too."""
+    browser = requests.Session()
+    config = browser.get(f"{SITE}/config.json").json()
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    page = browser.get(
+        f"{config['OAUTH_AUTHORITY_URL']}/authorize/",
+        params={
+            "response_type": "code",
+            "client_id": config["OAUTH_CLIENT_ID"],
+            "redirect_uri": config["OAUTH_REDIRECT_URI"],
+            "scope": "openid read write",
+            "code_challenge": challenge.decode().rstrip("="),
+            "code_challenge_method": "S256",
+        },
+    )
+    csrf = re.search(r'name="csrfmiddlewaretoken" value="(\w+)"', page.text)[1]
+    page = browser.post(
+        page.url,
+        data={"csrfmiddlewaretoken": csrf, "username": login, "password": PASSWORD},
+        headers={"Referer": page.url},
+    )
+    answer = browser.post(
+        f"{config['OAUTH_AUTHORITY_URL']}/token/",
+        data={
+            "grant_type": "authorization_code",
+            "code": parse_qs(urlsplit(page.url).query)["code"][0],
+            "client_id": config["OAUTH_CLIENT_ID"],
+            "redirect_uri": config["OAUTH_REDIRECT_URI"],
+            "code_verifier": verifier,
+        },
+    )
+    token = checked(answer).json()["access_token"]
+
+    def call(method, path, **kwargs):
+        return checked(
+            requests.request(
+                method,
+                config["API_BASE_URL"] + path,
+                headers={"Authorization": f"Bearer {token}"},
+                **kwargs,
+            )
+        )
+
+    return call
+
+
+def checked(answer):
+    assert answer.ok, f"{answer.status_code} {answer.url} {answer.text[:500]}"
+    return answer
 
 
 def xoauth2(login, token):
@@ -141,20 +233,31 @@ def create_accounts():
         subprocess.run(
             [
                 *(sys.executable, "/srv/modoboa/manage.py", "modo", "import"),
-                *("--crypt-passwords", csv.name),
+                *("--crypt-passwords", "--continue-if-exists", csv.name),
             ],
             check=True,
             stdout=subprocess.DEVNULL,
         )
     # Deliver the messages for external.test to this script
-    Transport.objects.create(
-        pattern="external.test", service="smtp", next_hop="[tester]:2525"
+    Transport.objects.get_or_create(
+        pattern="external.test",
+        defaults={"service": "smtp", "next_hop": "[tester]:2525"},
     )
 
 
 def test_incoming():
     send_from_outside(ALICE, "incoming")
-    wait_for("incoming message", lambda: received(ALICE, "incoming"))
+    content = wait_for("incoming message", lambda: received(ALICE, "incoming"))
+    # Added by rspamd, with a record that only our resolver knows
+    assert b"spf=pass" in content, content
+
+
+def test_spam():
+    gtube = "JS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X"
+    expect_refused(lambda: send_from_outside(ALICE, "x", body=f"X{gtube}"), 554)
+    send_from_outside(ALICE, "probable spam", body=f"Y{gtube}")
+    wait_for("message in Junk", lambda: received(ALICE, "probable spam", "Junk"))
+    assert not received(ALICE, "probable spam")
 
 
 def test_unknown_recipient():
@@ -180,10 +283,125 @@ def test_submission_refused():
 
 def test_outgoing():
     submit(587, ALICE, EXTERNAL, "outgoing")
-    content = outgoing.get(timeout=60)
-    assert b"Subject: outgoing" in content
+    content = sent_outside("outgoing")
     # The address of the user must not leak
     assert b"Authenticated sender" not in content, content
+
+
+def test_dkim():
+    domain = Domain.objects.get(name="example.test")
+    domain.enable_dkim = True
+    domain.save()
+    domain.generate_dkim_key()
+
+    def signed():
+        # rspamd takes a few seconds to see the new key
+        submit(587, ALICE, EXTERNAL, "signed")
+        return is_signed(sent_outside("signed"))
+
+    wait_for("signed message", signed, timeout=120)
+
+
+def test_modoboa_messages():
+    """Messages sent by Modoboa itself, without authentication."""
+    send_mail("system", "Hello", "noreply@example.test", [EXTERNAL])
+    assert is_signed(sent_outside("system"))
+
+
+def test_modoboa_port():
+    """An authenticated user can't send as another one there either."""
+    with smtplib.SMTP("postfix", settings.EMAIL_PORT) as smtp:
+        smtp.login(ALICE, PASSWORD)
+        expect_refused(lambda: smtp.send_message(message(BOB, EXTERNAL, "x")), 553)
+
+
+def test_webmail():
+    call = web_login(ALICE)
+    submit(587, BOB, ALICE, "to read", login=BOB)
+    wait_for("message to read", lambda: received(ALICE, "to read"))
+    listing = call("GET", "/webmail/emails/", params={"mailbox": "INBOX"}).json()
+    assert "to read" in [email["subject"] for email in listing["results"]]
+
+    session = call("POST", "/webmail/compose-sessions/", json={}).json()["uid"]
+    call(
+        "POST",
+        f"/webmail/compose-sessions/{session}/send/",
+        json={"sender": ALICE, "to": [EXTERNAL], "subject": "webmail", "body": "Hello"},
+    )
+    assert is_signed(sent_outside("webmail"))
+    assert received(ALICE, "webmail", "Sent")
+
+
+def test_filters():
+    call = web_login(ALICE)
+    call("POST", "/account/filtersets/", json={"name": "web", "active": True})
+    assert {"name": "web", "active": True} in call("GET", "/account/filtersets/").json()
+
+
+def test_calendars():
+    call = web_login(ALICE)
+    calendar = call(
+        "POST", "/user-calendars/", json={"name": "Work", "color": "#ff0000"}
+    ).json()["pk"]
+    events = f"/user-calendars/{calendar}/events/"
+    event = {
+        "title": "Meeting",
+        "start": "2030-01-10T10:00:00Z",
+        "end": "2030-01-10T11:00:00Z",
+        "calendar": calendar,
+    }
+    call("POST", events, json=event)
+    period = {"start": "2030-01-10", "end": "2030-01-11"}
+    found = call("GET", events, params=period).json()
+    assert [event["title"] for event in found] == ["Meeting"], found
+
+    def caldav(login, password):
+        """Calendar clients use a password."""
+        answer = requests.request(
+            "PROPFIND",
+            f"{SITE}/radicale/{ALICE}/",
+            headers={"Depth": "1"},
+            auth=(login, password),
+        )
+        return answer.status_code, answer.text
+
+    status, content = caldav(ALICE, PASSWORD)
+    assert status == 207 and "/Work/" in content, (status, content)
+    assert caldav(ALICE, "wrong")[0] == 401
+    assert caldav(BOB, PASSWORD)[0] == 403
+
+
+def test_web_server():
+    answer = requests.get(
+        "http://nginx/mail/config-v1.1.xml", params={"emailaddress": ALICE}
+    )
+    assert f"<hostname>{settings.MODOBOA_HOSTNAME}</hostname>" in checked(answer).text
+    answer = requests.get("http://nginx/login", allow_redirects=False)
+    assert answer.headers["Location"] == f"{SITE}/login"
+    # A page of the web interface, and the files of the login page
+    assert '<div id="app"' in checked(requests.get(f"{SITE}/account")).text
+    page = checked(requests.get(f"{SITE}/accounts/login/")).text
+    for path in re.findall(r'(?:href|src)="(/sitestatic/[^"]+)"', page):
+        checked(requests.get(SITE + path))
+
+
+def test_certificates():
+    """Clients get the certificate of the public name."""
+    context = ssl.create_default_context(cafile="/certs/tls.crt")
+    for address in (("nginx", 443), ("dovecot", 993), ("postfix", 465)):
+        with socket.create_connection(address) as sock:
+            context.wrap_socket(sock, server_hostname=settings.MODOBOA_HOSTNAME).close()
+
+
+def test_private_services():
+    """What the other containers can't use."""
+    try:
+        socket.create_connection(("rspamd", 11334), 5).close()
+    except ConnectionRefusedError:
+        pass
+    else:
+        raise AssertionError("The controller of rspamd is open")
+    assert requests.get("http://nginx:8000/api/v2/accounts/").status_code == 404
 
 
 def test_oauth2():
@@ -229,7 +447,7 @@ def test_doveadm_api():
     assert not received(ALICE, "incoming")
 
     backend.put_sieve_script(ALICE, "e2e", "keep;\n")
-    assert backend.list_sieve_scripts(ALICE) == ["e2e"]
+    assert "e2e" in backend.list_sieve_scripts(ALICE)
     assert backend.get_sieve_script(ALICE, "e2e").strip() == "keep;"
 
     identifier = f"user={BOB}"
@@ -239,12 +457,17 @@ def test_doveadm_api():
     assert identifier not in backend.acl_get(ALICE, "INBOX")
 
 
+def test_sending_limit():
+    mailbox = Mailbox.objects.get(address="alice")
+    mailbox.message_limit = 1
+    mailbox.save()
+    submit(587, ALICE, BOB, "last one")
+    expect_refused(lambda: submit(587, ALICE, BOB, "x"), 450)
+
+
 def test_mailbox_operations():
     home = Path(dovecot.get_dovecot_backend().get_user_home(BOB))
     assert home == Path("/srv/vmail/example.test/bob") and home.is_dir()
-    config = LocalConfig.objects.get()
-    config._parameters.setdefault("admin", {})["handle_mailboxes"] = True
-    config.save()
     MailboxOperation.objects.create(
         mailbox=Mailbox.objects.get(address="bob"), type="delete", argument=str(home)
     )
@@ -259,7 +482,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 create_accounts()
 failures = 0
 for name, function in list(globals().items()):
-    if name.startswith("test_"):
+    if name.startswith("test_") and (not sys.argv[1:] or name in sys.argv[1:]):
         try:
             function()
         except Exception as error:

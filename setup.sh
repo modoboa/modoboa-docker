@@ -17,11 +17,17 @@ secret() {
     openssl rand -hex 32
 }
 
+# Random private prefix (RFC 4193): no conflict with another network
+ipv6_prefix=$(openssl rand -hex 5 | sed -E 's/(..)(....)(....)/fd\1:\2:\3/')
+
 umask 077
 cat >"$env_file" <<EOF
 MODOBOA_VERSION=edge
 MODOBOA_HOSTNAME=$1
 TZ=UTC
+
+# First 48 bits of the private IPv6 addresses of the containers
+IPV6_PREFIX=$ipv6_prefix
 
 # Don't change these once the stack has started
 POSTGRES_PASSWORD=$(secret)

@@ -70,6 +70,12 @@ smtpd_sasl_security_options = noanonymous
 smtpd_sasl_authenticated_header = yes
 smtpd_sender_login_maps = proxy:pgsql:/etc/postfix/sql-sender-login-map.cf
 
+## Spam filter and DKIM signatures. Messages are accepted when it is down.
+
+smtpd_milters = inet:rspamd:11332
+non_smtpd_milters = $smtpd_milters
+milter_default_action = accept
+
 ## Restrictions
 
 smtpd_helo_required = yes
@@ -94,3 +100,5 @@ smtpd_recipient_restrictions =
         proxy:pgsql:/etc/postfix/sql-maintain.cf
         proxy:pgsql:/etc/postfix/sql-relay-recipient-verification.cf
     reject_unverified_recipient
+# Updates the counters of the sending limits
+smtpd_end_of_data_restrictions = check_policy_service inet:policyd:9999

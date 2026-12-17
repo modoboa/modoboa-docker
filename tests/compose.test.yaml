@@ -4,8 +4,15 @@ services:
   dovecot:
     ports: !reset []
 
+  nginx:
+    ports: !reset []
+
   postfix:
     ports: !reset []
+
+  unbound:
+    volumes:
+      - ./tests/unbound.conf:/etc/unbound/local.d/tests.conf:ro
 
   tester:
     extends:
@@ -13,18 +20,38 @@ services:
       service: worker-dovecot
     profiles: [test]
     restart: "no"
-    command: python /tests/e2e.py
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        pip install --quiet --no-cache-dir --target /tmp/lib dkimpy==1.1.8
+        export PYTHONPATH=/tmp/lib
+        exec python /tests/e2e.py
     volumes:
       - ./tests:/tests:ro
+      - ca:/ca:ro
       - certs:/certs:ro
     depends_on:
+      api:
+        condition: service_healthy
       api-introspect:
         condition: service_healthy
       dovecot:
+        condition: service_healthy
+      nginx:
         condition: service_healthy
       policyd:
         condition: service_healthy
       postfix:
         condition: service_healthy
+      radicale:
+        condition: service_healthy
+      rspamd:
+        condition: service_healthy
+      scheduler:
+        condition: service_started
+      worker:
+        condition: service_started
       worker-dovecot:
         condition: service_started

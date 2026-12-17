@@ -1,0 +1,32 @@
+# Based on the Radicale template of modoboa-installer.
+# @OAUTH2_SECRET@ is replaced by entrypoint.sh.
+
+[server]
+hosts = 0.0.0.0:5232, [::]:5232
+
+[auth]
+type = radicale_modoboa_auth_oauth2
+oauth2_introspection_endpoint = http://nginx:8000/api/o/introspect/
+modoboa_client_id = radicale
+modoboa_client_secret = @OAUTH2_SECRET@
+# Share links
+modoboa_rights_endpoint = http://nginx:8000/api/v2/calendar-rights/
+# Avoid one introspection call per request
+cache_logins = True
+cache_successful_logins_expiry = 60
+# Calendar clients use a password, checked by Dovecot
+dovecot_connection_type = AF_INET
+dovecot_host = dovecot
+dovecot_port = 12345
+
+[rights]
+type = radicale_modoboa_rights
+modoboa_rights_endpoint = http://nginx:8000/api/v2/calendar-rights/
+modoboa_client_id = radicale
+modoboa_client_secret = @OAUTH2_SECRET@
+
+[storage]
+filesystem_folder = /collections
+
+[web]
+type = none

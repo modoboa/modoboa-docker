@@ -29,12 +29,10 @@ if [ $# -eq 2 ]; then
     sed -i "s#^MODOBOA_VERSION=.*#MODOBOA_IMAGE=$1\nMODOBOA_VERSION=$2#" "$tmp/env"
 fi
 
-compose build --quiet postfix
-# Starts what the tests depend on, and waits for it to be healthy
+compose build --quiet
+# Starts every service, and waits for them to be healthy
 compose run --rm --use-aliases tester
-# Not needed by the tests above, but they must run too
-compose up -d api worker scheduler
-for service in api worker worker-dovecot scheduler policyd dovecot postfix; do
+for service in $(compose config --services | grep -vx -e init -e prepare -e tester); do
     if [ "$(compose ps --status running -q "$service" | wc -l)" -ne 1 ]; then
         echo "$service is not running" >&2
         exit 1

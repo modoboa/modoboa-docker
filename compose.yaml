@@ -12,7 +12,12 @@ x-modoboa: &modoboa
     OIDC_RSA_PRIVATE_KEY: ${OIDC_RSA_PRIVATE_KEY}
     DATABASE_URL: postgres://modoboa:${POSTGRES_PASSWORD}@postgres:5432/modoboa
     DOVEADM_API_KEY: ${DOVEADM_API_KEY}
+    EMAIL_HOST: postfix
+    EMAIL_PORT: 10025
+    REQUESTS_CA_BUNDLE: /ca/ca-bundle.crt
+    SSL_CERT_FILE: /ca/ca-bundle.crt
   volumes: &modoboa-volumes
+    - ca:/ca:ro
     - media:/srv/modoboa/media
     - webmail_attachments:/srv/modoboa/webmail_attachments
     - pdf_credentials:/var/lib/modoboa/pdf_credentials
@@ -62,6 +67,9 @@ services:
     restart: unless-stopped
     volumes:
       - redis:/data
+    networks:
+      default:
+        ipv6_address: ${IPV6_PREFIX}::ffff:6379
     healthcheck:
       test: redis-cli ping
       interval: 30s
@@ -78,8 +86,13 @@ services:
       MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
     volumes:
       - ./prepare.sh:/prepare.sh:ro
+      - ca:/volumes/ca
       - certs:/volumes/certs
+      - dkim:/volumes/dkim
+      - media:/volumes/media
       - postfix_maps:/volumes/postfix_maps
+      - radicale:/volumes/radicale
+      - rspamd:/volumes/rspamd
       - vmail:/volumes/vmail
 
   # One-shot: database migrations and files used by other services
@@ -90,13 +103,16 @@ services:
       - sh
       - -c
       - |
+        set -e
         python init.py
+        python parameters.py
         exec python manage.py generate_postfix_maps --destdir /maps --force-overwrite
     environment:
       <<: *modoboa-env
       DOVECOT_OAUTH2_SECRET: ${DOVECOT_OAUTH2_SECRET}
       RADICALE_OAUTH2_SECRET: ${RADICALE_OAUTH2_SECRET}
     volumes:
+      - ./modoboa/parameters.py:/srv/modoboa/parameters.py:ro
       - public:/srv/modoboa/public
       - postfix_maps:/maps
     depends_on:
@@ -110,18 +126,13 @@ services:
   api:
     <<: *api
 
-  # Dovecot validates OAuth2 tokens while an API request may be waiting for it:
-  # dedicated processes avoid a deadlock when all the others are busy
+  # Dovecot and Radicale validate OAuth2 tokens while an API request may be waiting
+  # for them: dedicated processes avoid a deadlock when all the others are busy
   api-introspect:
     <<: *api
     environment:
       <<: *modoboa-env
       WEB_CONCURRENCY: 2
-    networks:
-      default:
-        # The only host name the API accepts
-        aliases:
-          - ${MODOBOA_HOSTNAME}
 
   worker:
     <<: *modoboa
@@ -155,7 +166,7 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       DOVEADM_API_KEY: ${DOVEADM_API_KEY}
-      INTROSPECTION_URL: http://dovecot:${DOVECOT_OAUTH2_SECRET}@${MODOBOA_HOSTNAME}:8000/api/o/introspect/
+      INTROSPECTION_URL: http://dovecot:${DOVECOT_OAUTH2_SECRET}@nginx:8000/api/o/introspect/
       POSTMASTER_ADDRESS: postmaster@${MODOBOA_HOSTNAME}
       TZ: ${TZ:-UTC}
     ports:
@@ -164,6 +175,7 @@ services:
       - "4190:4190"
     volumes:
       - ./dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
+      - ./dovecot/sieve:/etc/dovecot/sieve:ro
       - certs:/certs:ro
       - vmail:/srv/vmail
     depends_on: *modoboa-depends
@@ -203,12 +215,97 @@ services:
       start_period: 60s
       start_interval: 1s
 
+  nginx:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    environment:
+      MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx:/etc/nginx/templates:ro
+      - certs:/certs:ro
+      - media:/srv/media:ro
+      - public:/srv/public:ro
+    networks:
+      default:
+        # Modoboa uses the public URL of Radicale
+        aliases:
+          - ${MODOBOA_HOSTNAME}
+    depends_on: *modoboa-depends
+    healthcheck:
+      test: ["CMD", "curl", "-fsSko", "/dev/null", "https://127.0.0.1/config.json"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  radicale:
+    build: radicale
+    restart: unless-stopped
+    environment:
+      RADICALE_OAUTH2_SECRET: ${RADICALE_OAUTH2_SECRET}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - radicale:/collections
+    depends_on: *modoboa-depends
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5232), 5)"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  rspamd:
+    image: rspamd/rspamd:4.3.3
+    restart: unless-stopped
+    # Owner of the DKIM keys
+    user: "1000:1000"
+    environment:
+      # Fixed addresses: rspamd doesn't use the resolver of Docker
+      RSPAMD_DNS_SERVER: "[${IPV6_PREFIX}::ffff:53]:53"
+      RSPAMD_REDIS_SERVER: "[${IPV6_PREFIX}::ffff:6379]:6379"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./rspamd/local.d:/etc/rspamd/local.d:ro
+      - ./rspamd/override.d:/etc/rspamd/override.d:ro
+      - dkim:/var/lib/dkim:ro
+      - rspamd:/var/lib/rspamd
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      unbound:
+        condition: service_healthy
+    healthcheck:
+      # The test comes from the image
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  unbound:
+    build: unbound
+    restart: unless-stopped
+    networks:
+      default:
+        ipv6_address: ${IPV6_PREFIX}::ffff:53
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/53"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
 networks:
   default:
     # Without it, IPv6 clients are seen with the address of the Docker gateway
     enable_ipv6: true
+    ipam:
+      config:
+        - subnet: ${IPV6_PREFIX}::/64
 
 volumes:
+  ca:
   certs:
   dkim:
   media:
@@ -217,6 +314,8 @@ volumes:
   postfix_spool:
   postgres:
   public:
+  radicale:
   redis:
+  rspamd:
   vmail:
   webmail_attachments:

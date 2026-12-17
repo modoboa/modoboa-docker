@@ -20,6 +20,20 @@
   -o smtpd_sender_restrictions=reject_sender_login_mismatch
   -o smtpd_reject_unlisted_recipient=no
   -o cleanup_service_name=ascleanup
+
+# Mail from Modoboa. Never publish this port: it relays everything. The users of
+# the webmail are authenticated, the messages of Modoboa itself are not; the
+# default macros make rspamd sign them too.
+10025      inet  n       -       n       -       -       smtpd
+  -o syslog_name=postfix/modoboa
+  -o smtpd_sasl_auth_enable=yes
+  -o smtpd_tls_auth_only=no
+  -o smtpd_sender_restrictions=reject_authenticated_sender_login_mismatch
+  -o smtpd_relay_restrictions=check_client_access,static:permit,reject
+  -o smtpd_recipient_restrictions=check_policy_service,inet:policyd:9999,permit
+  -o { milter_macro_defaults = { {auth_type} = internal } { {auth_authen} = modoboa } }
+  -o cleanup_service_name=ascleanup
+
 ascleanup  unix  n       -       n       -       0       cleanup
   -o header_checks=pcre:/etc/postfix/anonymize_headers.pcre
 
