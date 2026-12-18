@@ -30,7 +30,7 @@ trap cleanup EXIT
 
 ENV_FILE="$tmp/env" ./setup.sh mail.example.test
 if [ $# -eq 2 ]; then
-    sed -i "s#^MODOBOA_VERSION=.*#MODOBOA_IMAGE=$1\nMODOBOA_VERSION=$2#" "$tmp/env"
+    printf "MODOBOA_IMAGE=%s\nMODOBOA_VERSION=%s\n" "$1" "$2" >>"$tmp/env"
 fi
 
 compose build --quiet
@@ -69,5 +69,5 @@ done
 compose down -v --remove-orphans
 mv "$tmp/env" "$tmp/env.old"  # restored from the backup
 ./restore.sh "$tmp/backup"
-compose run --rm --use-aliases -e TESTS=check_restored tester
+compose run --rm --use-aliases -e TESTS=check_data tester
 echo "OK"

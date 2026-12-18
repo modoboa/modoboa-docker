@@ -507,8 +507,8 @@ def test_refused_logins():
         assert answer.status_code == 401, answer.status_code
 
 
-def check_restored():
-    """Run on a stack restored from a backup made after the other tests."""
+def check_data():
+    """Run on a stack restored or upgraded after the other tests."""
     assert received(ALICE, "probable spam", "Junk"), "message or password lost"
     answer = requests.request(
         "PROPFIND",

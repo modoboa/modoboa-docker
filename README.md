@@ -130,6 +130,36 @@ git clone https://github.com/modoboa/modoboa-docker.git && cd modoboa-docker
 
 The `.env` of the backup is used. The script stops if the stack already has data.
 
+## Upgrades
+
+Each version of this repository is tested with the versions of the images it
+names, for example `2.15.0-1` for the first one which uses Modoboa 2.15.0. To
+upgrade, read the release notes first, then:
+
+```sh
+./backup.sh /srv/backups/modoboa-before-upgrade
+git fetch --tags && git checkout 2.15.0-2
+docker compose up -d --build --remove-orphans
+```
+
+The database is migrated when the stack starts. To come back to the previous
+version, once you have checked that the backup is complete:
+
+```sh
+git checkout 2.15.0-1
+docker compose down -v                  # removes all the data
+./restore.sh /srv/backups/modoboa-before-upgrade
+```
+
+Messages received since the backup are lost.
+
+A new major version of PostgreSQL can't use the data of the previous one: the
+release notes say so, and the database doesn't start. Upgrade with a backup, then
+`docker compose down -v`, `git checkout` and `./restore.sh`.
+
+`MODOBOA_VERSION` and `MODOBOA_IMAGE` in `.env` replace the version chosen by this
+repository. Older versions of `setup.sh` wrote `MODOBOA_VERSION=edge`: remove it.
+
 ## Tests
 
 `tests/e2e.sh` starts the stack in a separate project, without publishing any
@@ -139,3 +169,6 @@ new volumes. To test a local Modoboa image:
 ```sh
 tests/e2e.sh modoboa test
 ```
+
+`tests/upgrade.sh 2.15.0-1` starts the stack of that version and runs its tests,
+then upgrades it to the current files and checks that the data is still there.

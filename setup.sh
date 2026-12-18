@@ -22,7 +22,6 @@ ipv6_prefix=$(openssl rand -hex 5 | sed -E 's/(..)(....)(....)/fd\1:\2:\3/')
 
 umask 077
 cat >"$env_file" <<EOF
-MODOBOA_VERSION=edge
 MODOBOA_HOSTNAME=$1
 TZ=UTC
 

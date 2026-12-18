@@ -9,7 +9,8 @@ x-logging: &logging
     tag: "{{.Name}}"
 
 x-modoboa: &modoboa
-  image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:?run ./setup.sh first}
+  # The versions of all images are tested together: change them with care
+  image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-edge}
   restart: unless-stopped
   environment: &modoboa-env
     MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
@@ -58,7 +59,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: modoboa
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./setup.sh first}
       POSTGRES_DB: modoboa
     volumes:
       - postgres:/var/lib/postgresql/data
@@ -85,7 +86,7 @@ services:
 
   # One-shot: volumes ownership and self-signed certificates
   prepare:
-    image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION}
+    image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-edge}
     user: root
     network_mode: none
     entrypoint: ["sh", "/prepare.sh"]
