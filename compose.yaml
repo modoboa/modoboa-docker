@@ -107,6 +107,7 @@ services:
       - radicale:/volumes/radicale
       - rrd:/volumes/rrd
       - rspamd:/volumes/rspamd
+      - rspamd_socket:/volumes/rspamd_socket
       - vmail:/volumes/vmail
 
   # One-shot: database migrations and files used by other services
@@ -193,6 +194,7 @@ services:
       - ./dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
       - ./dovecot/sieve:/etc/dovecot/sieve:ro
       - certs:/certs:ro
+      - rspamd_socket:/run/rspamd
       - vmail:/srv/vmail
     depends_on: *modoboa-depends
     healthcheck:
@@ -324,6 +326,7 @@ services:
       - ./rspamd/override.d:/etc/rspamd/override.d:ro
       - dkim:/var/lib/dkim:ro
       - rspamd:/var/lib/rspamd
+      - rspamd_socket:/run/rspamd
     depends_on:
       prepare:
         condition: service_completed_successfully
@@ -374,5 +377,6 @@ volumes:
   redis:
   rrd:
   rspamd:
+  rspamd_socket:
   vmail:
   webmail_attachments:

@@ -28,6 +28,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import dkim
+import redis
 import requests
 
 sys.path.insert(0, "/srv/modoboa")
@@ -265,6 +266,37 @@ def test_spam():
     send_from_outside(ALICE, "probable spam", body=f"Y{gtube}")
     wait_for("message in Junk", lambda: received(ALICE, "probable spam", "Junk"))
     assert not received(ALICE, "probable spam")
+
+
+def learned(cls):
+    """Messages learned by the spam filter, from its data in Redis."""
+    return int(redis.Redis("redis", db=1).hget("RS", f"learns_{cls}") or 0)
+
+
+def test_junk_learning():
+    """Moving messages to Junk, or out of it, teaches the spam filter."""
+    words = "cheap replica watches with a huge discount on every model today only"
+    subjects = [f"learn {secrets.token_hex(4)}" for _ in range(2)]
+    for subject in subjects:
+        send_from_outside(ALICE, subject, body=f"{words} {subject}")
+        wait_for("message in INBOX", lambda s=subject: received(ALICE, s))
+    spam, ham = learned("spam"), learned("ham")
+
+    def move(subject, source, destination):
+        imap.select(source)
+        found = imap.uid("SEARCH", "SUBJECT", f'"{subject}"')[1][0].split()
+        assert imap.uid("MOVE", found[0], destination)[0] == "OK"
+
+    with imaplib.IMAP4_SSL("dovecot", 993, ssl_context=tls) as imap:
+        imap.login(ALICE, PASSWORD)
+        for subject in subjects:
+            move(subject, "INBOX", "Junk")
+        wait_for("spam learned", lambda: learned("spam") == spam + 2, 10)
+        # Deleted spam is not ham
+        move(subjects[0], "Junk", "Trash")
+        move(subjects[1], "Junk", "INBOX")
+    wait_for("ham learned", lambda: learned("ham") == ham + 1, 10)
+    assert learned("spam") == spam + 1, "the message moved back is not spam anymore"
 
 
 def test_unknown_recipient():

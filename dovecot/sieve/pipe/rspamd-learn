@@ -1,0 +1,5 @@
+#!/bin/sh
+# Usage: rspamd-learn spam|ham, with the message on stdin. The socket is shared
+# with Dovecot only: rspamd needs no password on it.
+exec curl -sSf -o /dev/null --unix-socket /run/rspamd/controller.sock \
+    --data-binary @- "http://rspamd/learn$1"
