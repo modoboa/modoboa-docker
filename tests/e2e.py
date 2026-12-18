@@ -47,7 +47,7 @@ from oauth2_provider.models import get_access_token_model  # noqa: E402
 
 from modoboa.admin.jobs import handle_mailbox_operations  # noqa: E402
 from modoboa.admin.models import Domain, Mailbox, MailboxOperation, Quota  # noqa: E402
-from modoboa.core.models import User  # noqa: E402
+from modoboa.core.models import MailLogin, User  # noqa: E402
 from modoboa.lib import dovecot  # noqa: E402
 from modoboa.maillog import jobs as maillog_jobs  # noqa: E402
 from modoboa.maillog.models import Maillog  # noqa: E402
@@ -297,6 +297,22 @@ def test_junk_learning():
         move(subjects[1], "Junk", "INBOX")
     wait_for("ham learned", lambda: learned("ham") == ham + 1, 10)
     assert learned("spam") == spam + 1, "the message moved back is not spam anymore"
+
+
+def test_mail_logins():
+    """Dovecot records the IMAP logins, which Modoboa shows."""
+    start = time.time()
+    with imaplib.IMAP4_SSL("dovecot", 993, ssl_context=tls) as imap:
+        imap.login(ALICE, PASSWORD)
+    login = wait_for(
+        "IMAP login recorded",
+        lambda: MailLogin.objects.filter(
+            username=ALICE, service="imap", last_access__gte=int(start)
+        ).first(),
+        10,
+    )
+    addresses = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None)}
+    assert login.remote_ip in addresses, (login.remote_ip, addresses)
 
 
 def test_unknown_recipient():
