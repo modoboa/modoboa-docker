@@ -507,6 +507,21 @@ def test_refused_logins():
         assert answer.status_code == 401, answer.status_code
 
 
+def check_restored():
+    """Run on a stack restored from a backup made after the other tests."""
+    assert received(ALICE, "probable spam", "Junk"), "message or password lost"
+    answer = requests.request(
+        "PROPFIND",
+        f"{SITE}/radicale/{ALICE}/",
+        headers={"Depth": "1"},
+        auth=(ALICE, PASSWORD),
+        verify=False,  # the test authority has a new root after a restart
+    )
+    assert answer.status_code == 207 and "/Work/" in answer.text, "calendar lost"
+    submit(587, BOB, EXTERNAL, "after restore", login=BOB)
+    assert is_signed(sent_outside("after restore")), "DKIM key lost"
+
+
 def test_oauth2():
     token = get_access_token_model().objects.create(
         user=User.objects.get(username=ALICE),
@@ -584,13 +599,13 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 create_accounts()
 failures = 0
-for name, function in list(globals().items()):
-    if name.startswith("test_") and (not sys.argv[1:] or name in sys.argv[1:]):
-        try:
-            function()
-        except Exception as error:
-            failures += 1
-            print(f"FAIL {name}: {type(error).__name__}: {error}", flush=True)
-        else:
-            print(f"ok   {name}", flush=True)
+tests = [name for name in globals() if name.startswith("test_")]
+for name in sys.argv[1:] or tests:
+    try:
+        globals()[name]()
+    except Exception as error:
+        failures += 1
+        print(f"FAIL {name}: {type(error).__name__}: {error}", flush=True)
+    else:
+        print(f"ok   {name}", flush=True)
 sys.exit(1 if failures else 0)

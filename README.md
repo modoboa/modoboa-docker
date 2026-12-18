@@ -110,10 +110,31 @@ published by default.
 The web interface has no such port: behind a load balancer, it sees the address of
 the load balancer instead of the client's.
 
+## Backups
+
+```sh
+./backup.sh /srv/backups/modoboa-$(date +%F)
+```
+
+The stack keeps running. The directory gets the database, `.env`, mailboxes,
+calendars, DKIM keys, certificates, the queue of Postfix and what the spam filter
+learned. **It holds all the secrets of the server:** keep it out of reach, and copy
+it to another host. Messages which arrive during the backup may be missing from it.
+
+To restore it, on a new host or after `docker compose down -v`:
+
+```sh
+git clone https://github.com/modoboa/modoboa-docker.git && cd modoboa-docker
+./restore.sh /path/to/the/backup
+```
+
+The `.env` of the backup is used. The script stops if the stack already has data.
+
 ## Tests
 
 `tests/e2e.sh` starts the stack in a separate project, without publishing any
-port, and exchanges messages through it. To test a local Modoboa image:
+port, and exchanges messages through it. Then it backs it up, and restores it on
+new volumes. To test a local Modoboa image:
 
 ```sh
 tests/e2e.sh modoboa test

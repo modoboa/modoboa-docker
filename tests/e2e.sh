@@ -1,15 +1,19 @@
 #!/bin/sh
 # Start the whole stack in a separate project, without published ports, and
-# exchange messages through it.
+# exchange messages through it. Then back it up, and restore it on new volumes.
 # Usage: tests/e2e.sh [MODOBOA_IMAGE MODOBOA_VERSION]
 set -eu
 
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 
+# Also read by backup.sh and restore.sh
+export COMPOSE_PROJECT_NAME=modoboa-e2e
+export COMPOSE_ENV_FILES="$tmp/env"
+export COMPOSE_FILE=compose.yaml:tests/compose.test.yaml
+
 compose() {
-    docker compose -p modoboa-e2e --env-file "$tmp/env" \
-        -f compose.yaml -f tests/compose.test.yaml --profile test "$@"
+    docker compose --profile test "$@"
 }
 
 cleanup() {
@@ -60,4 +64,10 @@ for service in api dovecot postfix radicale; do
         exit 1
     fi
 done
+
+./backup.sh "$tmp/backup"
+compose down -v --remove-orphans
+mv "$tmp/env" "$tmp/env.old"  # restored from the backup
+./restore.sh "$tmp/backup"
+compose run --rm --use-aliases -e TESTS=check_restored tester
 echo "OK"

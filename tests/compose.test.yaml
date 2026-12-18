@@ -54,7 +54,7 @@ services:
         set -e
         pip install --quiet --no-cache-dir --target /tmp/lib dkimpy==1.1.8
         export PYTHONPATH=/tmp/lib
-        exec python /tests/e2e.py
+        exec python /tests/e2e.py $${TESTS-}
     volumes:
       - ./tests:/tests:ro
       - ca:/ca
