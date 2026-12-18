@@ -39,6 +39,10 @@ PARAMETERS = {
         "scheduling_smtp_port": 10025,
     },
     "sievefilters": {"server": "dovecot", "starttls": True},
+    "maillog": {
+        "logfile": "/var/log/postfix/mail.log",
+        "rrd_rootdir": "/var/lib/modoboa/rrd",
+    },
     "calendars": {
         "server_location": f"https://{settings.MODOBOA_HOSTNAME}/radicale/",
         # Radicale asks the API instead

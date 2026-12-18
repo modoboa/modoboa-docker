@@ -10,6 +10,9 @@ failures=0
 ok() {
     echo "ok   $1"
 }
+warn() {
+    echo "WARN $1" >&2
+}
 fail() {
     echo "FAIL $1" >&2
     failures=$((failures + 1))
@@ -72,6 +75,12 @@ if ! error=$(docker run -d --name "$name" --network "$name" -p 80 "$image" sh -c
 fi
 port=$(docker port "$name" 80 | sed -n '1s/.*://p')
 port6=$(docker port "$name" 80 | sed -n 's/^\[::\]://p')
+
+logs=$(docker inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}}' "$name")
+case "$logs" in
+"json-file "?*) ok "logs of the containers are limited" ;;
+*) warn "Docker keeps the logs of the containers without limit: see Logs in README.md" ;;
+esac
 
 # check_address FAMILY PORT DESTINATION: the destination is only used to find the
 # address of the host, nothing is sent to it

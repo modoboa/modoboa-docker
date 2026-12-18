@@ -10,4 +10,15 @@ done
 
 postconf -e "myhostname = $MODOBOA_HOSTNAME"
 
+log=/var/log/postfix/mail.log
+touch "$log"
+tail -F -n 0 "$log" &
+# A new file each day, kept for a week
+(
+    while sleep 86400; do
+        postfix logrotate
+        find /var/log/postfix -name 'mail.log.*' -mtime +7 -delete
+    done
+) &
+
 exec postfix start-fg

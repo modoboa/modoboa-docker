@@ -48,6 +48,8 @@ from modoboa.admin.jobs import handle_mailbox_operations  # noqa: E402
 from modoboa.admin.models import Domain, Mailbox, MailboxOperation, Quota  # noqa: E402
 from modoboa.core.models import User  # noqa: E402
 from modoboa.lib import dovecot  # noqa: E402
+from modoboa.maillog import jobs as maillog_jobs  # noqa: E402
+from modoboa.maillog.models import Maillog  # noqa: E402
 from modoboa.transport.models import Transport  # noqa: E402
 
 ALICE = "alice@example.test"
@@ -520,6 +522,18 @@ def check_data():
     assert answer.status_code == 207 and "/Work/" in answer.text, "calendar lost"
     submit(587, BOB, EXTERNAL, "after restore", login=BOB)
     assert is_signed(sent_outside("after restore")), "DKIM key lost"
+
+
+def test_statistics():
+    """The job run by the scheduler reads the log of Postfix."""
+    job = django_rq.get_queue("privileged").enqueue(maillog_jobs.logparser)
+    wait_for(
+        "statistics", lambda: job.get_status(refresh=True) in ("finished", "failed")
+    )
+    assert job.get_status() == "finished", job.latest_result().exc_string
+    assert Maillog.objects.filter(rcpt=ALICE, status="received").exists()
+    rrd = list(Path("/var/lib/modoboa/rrd").iterdir())
+    assert Path("/var/lib/modoboa/rrd/example.test.rrd") in rrd, rrd
 
 
 def test_oauth2():
