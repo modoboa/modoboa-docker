@@ -229,7 +229,7 @@ services:
       start_interval: 1s
 
   nginx:
-    image: nginx:1.30-alpine
+    image: nginx:1.31-alpine
     restart: unless-stopped
     environment:
       MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
