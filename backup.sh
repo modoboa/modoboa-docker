@@ -24,7 +24,7 @@ docker compose exec -T postgres pg_dump -U modoboa -Fc modoboa >"$backup/postgre
 docker compose exec -T redis redis-cli SAVE >/dev/null
 
 # Rebuilt on each start, or dumped above. Sockets are created on start too.
-skipped="acme_webroot ca postfix_maps postgres public webmail_attachments"
+skipped="acme_webroot ca postfix_log postfix_maps postgres public webmail_attachments"
 for volume in $(docker compose config --volumes); do
     case " $skipped " in
     *" $volume "*) continue ;;

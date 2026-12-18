@@ -2,7 +2,9 @@
 # myhostname is set by entrypoint.sh.
 
 compatibility_level = 3.10
-maillog_file = /dev/stdout
+# Read by Modoboa for its statistics, and copied to the logs of the container
+maillog_file = /var/log/postfix/mail.log
+maillog_file_permissions = 0644
 
 inet_interfaces = all
 inet_protocols = all

@@ -3,8 +3,8 @@
 A complete [Modoboa](https://modoboa.org) mail server on a single host.
 
 **Work in progress, not ready for production.** The web interface, mail, the spam
-filter, DKIM signatures, calendars and TLS certificates work. Mail statistics,
-learning from the messages moved to Junk, backups and upgrades are still missing.
+filter, DKIM signatures, calendars, TLS certificates, statistics, backups and
+upgrades work. Learning from the messages moved to Junk is still missing.
 
 ## Requirements
 
@@ -30,6 +30,30 @@ The web interface is available at `https://mail.example.com`.
 Keep a copy of `.env`: the data can't be used without it.
 
 To see what the spam filter does: `docker compose exec rspamd rspamc stat`.
+
+## DNS records
+
+For the server, here `mail.example.com` with the address `203.0.113.10`:
+
+- `A` (and `AAAA` for IPv6) records which lead `mail.example.com` to the server.
+- The reverse record (PTR) of each address, which leads back to
+  `mail.example.com`. It is set at the provider of the address, not in your
+  zone. Many servers refuse mail from an address without it.
+
+For each domain, here `example.org`:
+
+| Name | Type | Value |
+|---|---|---|
+| `example.org` | `MX` | `10 mail.example.com.` |
+| `example.org` | `TXT` | `v=spf1 mx -all` |
+| `_dmarc.example.org` | `TXT` | `v=DMARC1; p=quarantine` |
+| `<selector>._domainkey.example.org` | `TXT` | shown by Modoboa |
+| `autoconfig.example.org` | `CNAME` | `mail.example.com.` |
+| `autodiscover.example.org` | `CNAME` | `mail.example.com.` |
+
+Enable DKIM on the domain in Modoboa: it creates the key, then shows the record in
+the DNS settings of the domain, and checks the other records. The last two records
+are optional: see `TLS_EXTRA_NAMES` below.
 
 ## TLS certificate
 
@@ -109,6 +133,23 @@ published by default.
 
 The web interface has no such port: behind a load balancer, it sees the address of
 the load balancer instead of the client's.
+
+## Logs
+
+`docker compose logs SERVICE` shows them. Docker keeps them without limit unless
+told otherwise: add this to `/etc/docker/daemon.json`, then restart Docker. It
+applies to containers created afterwards: run `docker compose up -d --force-recreate`.
+
+```json
+{
+  "log-opts": { "max-size": "20m", "max-file": "5" }
+}
+```
+
+With `LOG_DRIVER=journald`, the size of the journal is limited by journald.
+
+Postfix also writes its log in a volume, for the statistics of Modoboa. It starts
+a new file each day, and keeps a week of them.
 
 ## Backups
 

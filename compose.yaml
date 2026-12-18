@@ -29,6 +29,9 @@ x-modoboa: &modoboa
     - webmail_attachments:/srv/modoboa/webmail_attachments
     - pdf_credentials:/var/lib/modoboa/pdf_credentials
     - dkim:/var/lib/dkim
+    # Statistics
+    - postfix_log:/var/log/postfix:ro
+    - rrd:/var/lib/modoboa/rrd
   depends_on: &modoboa-depends
     init:
       condition: service_completed_successfully
@@ -102,6 +105,7 @@ services:
       - media:/volumes/media
       - postfix_maps:/volumes/postfix_maps
       - radicale:/volumes/radicale
+      - rrd:/volumes/rrd
       - rspamd:/volumes/rspamd
       - vmail:/volumes/vmail
 
@@ -211,6 +215,7 @@ services:
       - "587:587"
     volumes:
       - certs:/certs:ro
+      - postfix_log:/var/log/postfix
       - postfix_maps:/maps:ro
       - postfix_spool:/var/spool/postfix
     depends_on:
@@ -249,7 +254,15 @@ services:
         # Modoboa uses the public URL of Radicale
         aliases:
           - ${MODOBOA_HOSTNAME}
-    depends_on: *modoboa-depends
+    depends_on:
+      <<: *modoboa-depends
+      # Otherwise nginx waits 10 s before resolving their names again
+      api:
+        condition: service_started
+      api-introspect:
+        condition: service_started
+      radicale:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-fsSko", "/dev/null", "https://127.0.0.1/config.json"]
       interval: 30s
@@ -352,12 +365,14 @@ volumes:
   dkim:
   media:
   pdf_credentials:
+  postfix_log:
   postfix_maps:
   postfix_spool:
   postgres:
   public:
   radicale:
   redis:
+  rrd:
   rspamd:
   vmail:
   webmail_attachments:

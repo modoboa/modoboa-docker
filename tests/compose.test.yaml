@@ -58,6 +58,7 @@ services:
     volumes:
       - ./tests:/tests:ro
       - ca:/ca
+      - rrd:/var/lib/modoboa/rrd:ro
     depends_on:
       api:
         condition: service_healthy
