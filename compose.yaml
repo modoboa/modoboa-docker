@@ -249,7 +249,15 @@ services:
         # Modoboa uses the public URL of Radicale
         aliases:
           - ${MODOBOA_HOSTNAME}
-    depends_on: *modoboa-depends
+    depends_on:
+      <<: *modoboa-depends
+      # Otherwise nginx waits 10 s before resolving their names again
+      api:
+        condition: service_started
+      api-introspect:
+        condition: service_started
+      radicale:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-fsSko", "/dev/null", "https://127.0.0.1/config.json"]
       interval: 30s
