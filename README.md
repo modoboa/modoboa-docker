@@ -4,7 +4,7 @@ A complete [Modoboa](https://modoboa.org) mail server on a single host.
 
 **Work in progress, not ready for production.** The web interface, mail, the spam
 filter, DKIM signatures, calendars, TLS certificates, statistics, backups and
-upgrades work. Learning from the messages moved to Junk is still missing.
+upgrades work.
 
 ## Requirements
 
@@ -29,7 +29,10 @@ The web interface is available at `https://mail.example.com`.
 
 Keep a copy of `.env`: the data can't be used without it.
 
-To see what the spam filter does: `docker compose exec rspamd rspamc stat`.
+The spam filter learns from users: a message they move to Junk is spam, and a
+message they move out of it, except to Trash, is not. It uses what it learned once
+it knows 200 messages of each kind. To see what it does:
+`docker compose exec rspamd rspamc stat`.
 
 ## DNS records
 
