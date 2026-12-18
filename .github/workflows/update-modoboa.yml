@@ -1,0 +1,48 @@
+name: Update Modoboa
+
+# Opens a pull request when a release of Modoboa has its image
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --repo modoboa/modoboa --json tagName --jq .tagName)
+          current=$(sed -n 's/.*MODOBOA_VERSION:-\([^}]*\)}.*/\1/p' compose.yaml | head -1)
+          if [ "$latest" = "$current" ]; then
+            echo "Already on $latest"
+            exit 0
+          fi
+          if ! docker manifest inspect "ghcr.io/modoboa/modoboa:$latest" >/dev/null; then
+            echo "No image for $latest yet"
+            exit 0
+          fi
+          branch="update-modoboa-$latest"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            echo "$branch already exists"
+            exit 0
+          fi
+
+          sed -i "s/MODOBOA_VERSION:-$current}/MODOBOA_VERSION:-$latest}/" compose.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "feat: use Modoboa $latest"
+          git push origin "$branch"
+          gh pr create --base master --head "$branch" --title "feat: use Modoboa $latest" \
+            --body "Release notes: https://github.com/modoboa/modoboa/releases/tag/$latest"
+          # Pull requests opened with this token don't start the CI by themselves
+          gh workflow run ci.yml --ref "$branch"

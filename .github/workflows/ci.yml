@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # Run by update-modoboa.yml on the branches it creates
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Shell scripts
+        run: shellcheck ./*.sh ./*/*.sh
+      - name: Python files
+        run: |
+          pipx run ruff==0.15.16 check .
+          pipx run ruff==0.15.16 format --check .
+      - name: Compose file
+        run: |
+          ENV_FILE=/tmp/env ./setup.sh mail.example.test
+          COMPOSE_ENV_FILES=/tmp/env docker compose config --quiet
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # tests/upgrade.sh needs the last tag
+          fetch-depth: 0
+      - name: Host
+        run: ./check-host.sh
+      - name: Whole stack, backup and restore
+        run: tests/e2e.sh
+      - name: Upgrade from the last version
+        run: |
+          tag=$(git describe --tags --abbrev=0 2>/dev/null) || {
+            echo "No version yet"
+            exit 0
+          }
+          tests/upgrade.sh "$tag"
