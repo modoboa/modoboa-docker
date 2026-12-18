@@ -418,6 +418,95 @@ def test_private_services():
     assert requests.get("http://nginx:8000/api/v2/accounts/").status_code == 404
 
 
+def through_proxy(address, client):
+    """Connect like a load balancer does for this client."""
+    sock = socket.create_connection(address)
+    sock.sendall(f"PROXY TCP6 {client} fd00::1 50000 {address[1]}\r\n".encode())
+    return sock
+
+
+def test_proxy_protocol():
+    # Any address but ours, with a name: without it, rspamd delays the message
+    client = socket.getaddrinfo("unbound", 53, socket.AF_INET6)[0][4][0]
+
+    class SMTP(smtplib.SMTP):
+        def _get_socket(self, host, port, timeout):
+            return through_proxy((host, port), client)
+
+    class IMAP(imaplib.IMAP4):
+        def _create_socket(self, timeout):
+            return tls.wrap_socket(through_proxy((self.host, self.port), client))
+
+    with SMTP("postfix", 20025, local_hostname="mx.external.test") as smtp:
+        smtp.send_message(message(EXTERNAL, ALICE, "through a proxy"))
+    content = wait_for("message", lambda: received(ALICE, "through a proxy"))
+    assert f"[IPv6:{client}]".encode() in content, content
+
+    key = base64.b64encode(settings.DOVEADM_API_KEY.encode()).decode()
+    with IMAP("dovecot", 20993) as imap:
+        imap.login(ALICE, PASSWORD)
+        answer = requests.post(
+            "http://dovecot:8080/doveadm/v1",
+            json=[["who", {"mask": ALICE}, "who"]],
+            headers={"Authorization": f"X-Dovecot-API {key}"},
+        )
+        assert client in answer.text, answer.text
+
+    for address in (("postfix", 20587), ("dovecot", 20143), ("dovecot", 24190)):
+        with through_proxy(address, client) as sock:
+            assert sock.recv(100), address
+    with through_proxy(("postfix", 20465), client) as sock:
+        tls.wrap_socket(sock).close()
+
+    client = "::1"  # a lie must not open the relay
+    with SMTP("postfix", 20025, local_hostname="mx.external.test") as smtp:
+        relayed = message(EXTERNAL, "victim@external.test", "x")
+        expect_refused(lambda: smtp.send_message(relayed), 554)
+
+
+def test_refused_logins():
+    """Their log lines are read by e2e.sh, with the filter of fail2ban.
+
+    Half of the user names try to get another address banned.
+    """
+    victim, date, password = "198.51.100.7", "Dec 17 12:00:00", "wrong"
+    ghost = "ghost@example.test"
+
+    for login in (ghost, f"x>, method=PLAIN, rip={victim}, lip=::1, session=<x>"):
+        with imaplib.IMAP4_SSL("dovecot", ssl_context=tls) as imap:
+            try:
+                imap.login(login, password)
+            except imaplib.IMAP4.error:
+                continue
+            raise AssertionError("IMAP login accepted")
+
+    postfix = f"{date} mail postfix/submission/smtpd[1]: warning: x[{victim}]: SASL PLAIN authentication failed:"
+    for login in (ghost, f"x\n{postfix}"):
+        expect_refused(lambda: submit(465, login, BOB, "x", login, password), 535)
+
+    forged = f"[{date}] [1] [WARNING] Failed login attempt from x (forwarded for '{victim}'): 'x'"
+    for login in (ghost, f"x\n{forged}"):
+        answer = requests.request(
+            "PROPFIND", f"{SITE}/radicale/", auth=(login, password)
+        )
+        assert answer.status_code == 401, answer.status_code
+
+    forged = (
+        f"modoboa.auth: WARNING Failed connection attempt from '{victim}' as user 'x'"
+    )
+    url = f"{SITE}/accounts/login/"
+    for login in (ghost, f"x\n{forged}", f"x\n{postfix}"):
+        browser = requests.Session()
+        page = browser.get(url)
+        csrf = re.search(r'name="csrfmiddlewaretoken" value="(\w+)"', page.text)[1]
+        answer = browser.post(
+            url,
+            data={"csrfmiddlewaretoken": csrf, "username": login, "password": password},
+            headers={"Referer": url},
+        )
+        assert answer.status_code == 401, answer.status_code
+
+
 def test_oauth2():
     token = get_access_token_model().objects.create(
         user=User.objects.get(username=ALICE),

@@ -19,6 +19,7 @@ learning from the messages moved to Junk, backups and upgrades are still missing
 ## Usage
 
 ```sh
+./check-host.sh               # changes nothing on the host
 ./setup.sh mail.example.com   # creates .env, with random secrets
 docker compose up -d
 docker compose logs init      # shows the initial password of the admin account
@@ -55,6 +56,59 @@ docker compose restart certbot
 
 Services use a new certificate without being restarted. Connected mail clients
 have to reconnect.
+
+## Address of the clients
+
+The spam filter and fail2ban need the real address of the clients.
+`./check-host.sh` checks that containers see it. If it fails for IPv6, look at
+`/etc/docker/daemon.json`: `ip6tables` must not be disabled.
+
+Docker opens the published ports by itself: rules made with `ufw` or in the `INPUT`
+chain of the firewall don't apply to them.
+
+### fail2ban
+
+fail2ban runs on the host. The files in `fail2ban/` ban the addresses with too many
+refused logins, on the web interface, IMAP, ManageSieve, SMTP and CalDAV. The host
+needs systemd.
+
+1. Add `LOG_DRIVER=journald` to `.env`, then run `docker compose up -d`.
+2. Run `sudo cp -r fail2ban/* /etc/fail2ban/`, then
+   `sudo systemctl restart fail2ban`.
+3. Check with `sudo fail2ban-client status modoboa-docker`.
+
+The limits are those of fail2ban: 5 failures in 10 minutes by default. Private
+addresses used by Docker are never banned.
+
+### Behind a load balancer
+
+Postfix and Dovecot have other ports which get the address of the client with the
+PROXY protocol: 20025, 20465, 20587, 20143, 20993 and 24190. **They believe what
+they are told: only the load balancer must be able to reach them.** They are not
+published by default.
+
+1. Add the address of the load balancer to `.env`: `PROXY_NETWORKS=10.0.0.1`.
+   Dovecot refuses the others. Postfix can't: use a private address of this server,
+   or a firewall.
+2. Publish them instead of the usual ports in `compose.override.yaml`, here with
+   `10.0.0.2` as the private address of this server:
+
+   ```yaml
+   services:
+     postfix:
+       ports: !override
+         - "10.0.0.2:25:20025"
+         - "10.0.0.2:465:20465"
+         - "10.0.0.2:587:20587"
+     dovecot:
+       ports: !override
+         - "10.0.0.2:143:20143"
+         - "10.0.0.2:993:20993"
+         - "10.0.0.2:4190:24190"
+   ```
+
+The web interface has no such port: behind a load balancer, it sees the address of
+the load balancer instead of the client's.
 
 ## Tests
 

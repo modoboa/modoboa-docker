@@ -1,6 +1,12 @@
 # Modoboa mail server. Run ./setup.sh first: it creates the .env file.
 
-name: modoboa
+name: modoboa-docker
+
+# Read by fail2ban when the driver is journald
+x-logging: &logging
+  driver: ${LOG_DRIVER:-json-file}
+  options:
+    tag: "{{.Name}}"
 
 x-modoboa: &modoboa
   image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:?run ./setup.sh first}
@@ -29,6 +35,7 @@ x-modoboa: &modoboa
 x-api: &api
   <<: *modoboa
   command: api
+  logging: *logging
   healthcheck:
     test:
       - CMD
@@ -163,6 +170,7 @@ services:
   dovecot:
     image: dovecot/dovecot:2.4.5
     restart: unless-stopped
+    logging: *logging
     ulimits:
       nofile: 4096
     environment:
@@ -170,6 +178,7 @@ services:
       DOVEADM_API_KEY: ${DOVEADM_API_KEY}
       INTROSPECTION_URL: http://dovecot:${DOVECOT_OAUTH2_SECRET}@nginx:8000/api/o/introspect/
       POSTMASTER_ADDRESS: postmaster@${MODOBOA_HOSTNAME}
+      PROXY_NETWORKS: ${PROXY_NETWORKS-}
       TZ: ${TZ:-UTC}
     ports:
       - "143:143"
@@ -191,6 +200,7 @@ services:
   postfix:
     build: postfix
     restart: unless-stopped
+    logging: *logging
     environment:
       MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
       TZ: ${TZ:-UTC}
@@ -272,6 +282,7 @@ services:
   radicale:
     build: radicale
     restart: unless-stopped
+    logging: *logging
     environment:
       RADICALE_OAUTH2_SECRET: ${RADICALE_OAUTH2_SECRET}
       TZ: ${TZ:-UTC}

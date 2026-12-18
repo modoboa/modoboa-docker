@@ -3,6 +3,8 @@
 services:
   dovecot:
     ports: !reset []
+    environment:
+      PROXY_NETWORKS: 0.0.0.0/0 ::/0
 
   nginx:
     ports: !reset []
@@ -27,6 +29,8 @@ services:
     command: -config /pebble.json
     environment:
       PEBBLE_VA_NOSLEEP: 1
+      # By default, it refuses some valid requests at random
+      PEBBLE_WFE_NONCEREJECT: 0
     volumes:
       - ./tests/pebble.json:/pebble.json:ro
 
