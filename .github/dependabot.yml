@@ -1,0 +1,19 @@
+# Modoboa itself is updated by .github/workflows/update-modoboa.yml
+version: 2
+updates:
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Its data must be backed up and restored: see "Upgrades" in README.md
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+  - package-ecosystem: docker
+    directories: [/postfix, /radicale, /unbound]
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
