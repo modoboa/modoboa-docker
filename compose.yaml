@@ -272,7 +272,7 @@ services:
       start_interval: 1s
 
   certbot:
-    image: certbot/certbot:v5.12.0
+    image: certbot/certbot:v5.12.1
     restart: unless-stopped
     init: true
     # Owner of the certificates
