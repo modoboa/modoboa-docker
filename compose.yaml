@@ -312,7 +312,7 @@ services:
       start_interval: 1s
 
   rspamd:
-    image: rspamd/rspamd:4.3.3
+    image: rspamd/rspamd:4.3.4
     restart: unless-stopped
     # Owner of the DKIM keys
     user: "1000:1000"
