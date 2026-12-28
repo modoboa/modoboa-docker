@@ -10,7 +10,7 @@ x-logging: &logging
 
 x-modoboa: &modoboa
   # The versions of all images are tested together: change them with care
-  image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-edge}
+  image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-2.14.2}
   restart: unless-stopped
   environment: &modoboa-env
     MODOBOA_HOSTNAME: ${MODOBOA_HOSTNAME}
@@ -89,7 +89,7 @@ services:
 
   # One-shot: volumes ownership and self-signed certificates
   prepare:
-    image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-edge}
+    image: ${MODOBOA_IMAGE:-ghcr.io/modoboa/modoboa}:${MODOBOA_VERSION:-2.14.2}
     user: root
     network_mode: none
     entrypoint: ["sh", "/prepare.sh"]
